@@ -1,0 +1,18 @@
+[package]
+name = "egui_audio_player"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = "0.33"
+egui = "0.33"
+rodio = "0.20.0"
+rfd = "0.15.4"
+anyhow = "1.0.100"
+
+[profile.release]
+opt-level = "z"         # Optimize for size ("s" is a bit faster but larger)
+lto = "fat"             # Link-time optimization: removes unused code
+codegen-units = 1       # Forces single-codegen pass (smaller binary)
+strip = true            # Remove debug symbols (1.59+)
+panic = "abort"         # No stack unwinding tables
