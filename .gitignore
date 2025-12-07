@@ -1,9 +1,30 @@
-/target/         # Ignore build artifacts (compiled libraries, executables, etc.)
-*.rs.bk          # Ignore backup files created by some editors
-*.swp            # Ignore swap files created by Vim
-*.swo            # Ignore swap files created by Vim
-.DS_Store        # Ignore macOS Finder metadata files
-# RustRover/IntelliJ IDEA
-.idea/           # Ignore RustRover/IntelliJ IDEA project settings
-*.iml            # Ignore IntelliJ IDEA module files
-Cargo.lock       # Optional: only for libraries, not binaries
+# -------------------------
+# Rust build artifacts
+# -------------------------
+/target/             # Compiled libraries, executables, and incremental build files
+**/*.rs.bk           # Backup files from some editors
+Cargo.lock           # Usually ignored for binaries; include only if needed
+
+# -------------------------
+# OS-specific files
+# -------------------------
+.DS_Store            # macOS Finder metadata
+Thumbs.db            # Windows thumbnail cache
+
+# -------------------------
+# Editor/IDE files
+# -------------------------
+*.swp                # Vim swap files
+*.swo                # Vim swap files
+.idea/               # IntelliJ/RustRover project settings
+*.iml                # IntelliJ IDEA module files
+.vscode/             # VSCode workspace settings
+*.code-workspace     # VSCode workspace files
+
+# -------------------------
+# Temporary / miscellaneous
+# -------------------------
+*.log                # Log files
+*.tmp                # Temporary files
+*.bak                # Backup files
+*.old                # Old files
