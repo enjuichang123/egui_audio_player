@@ -9,6 +9,68 @@ use std::{
 };
 
 fn main() -> eframe::Result<()> {
+    let native_options = eframe::NativeOptions::default();
+
+    // run_native returns eframe::Result<()>, so we can just return it
+    eframe::run_native(
+        "Audio Player",
+        native_options,
+        Box::new(|cc| {
+            // ---- Font setup ----
+            let mut fonts = egui::FontDefinitions::default();
+
+            // Primary CJK font
+            fonts.font_data.insert(
+                "noto_cjk".to_owned(),
+                egui::FontData::from_static(include_bytes!("../assets/NotoSansCJK-Regular.otf"))
+                    .into(),
+            );
+
+            // Fallback font for symbols
+            fonts.font_data.insert(
+                "noto_symbols".to_owned(),
+                egui::FontData::from_static(include_bytes!(
+                    "../assets/NotoSansSymbols-VariableFont_wght.ttf"
+                ))
+                .into(),
+            );
+
+            // Proportional family: CJK first, symbols fallback
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .insert(0, "noto_cjk".to_owned());
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .push("noto_symbols".to_owned());
+
+            // Monospace family (optional)
+            fonts
+                .families
+                .entry(egui::FontFamily::Monospace)
+                .or_default()
+                .insert(0, "noto_cjk".to_owned());
+            fonts
+                .families
+                .entry(egui::FontFamily::Monospace)
+                .or_default()
+                .push("noto_symbols".to_owned());
+
+            // Apply fonts inside the closure using cc
+            cc.egui_ctx.set_fonts(fonts);
+            // ----------------------
+
+            // Create your app
+            Ok(Box::new(AudioApp::new()) as Box<dyn eframe::App>)
+        }),
+    )
+}
+
+/*
+fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions::default();
     eframe::run_native(
         "Rust Audio Player 🎵",
@@ -16,9 +78,11 @@ fn main() -> eframe::Result<()> {
         Box::new(|_cc| Ok(Box::new(AudioApp::new()))),
     )
 }
+ */
 
 struct AudioApp {
     _stream: Option<rodio::OutputStream>,
+    handle: Option<rodio::OutputStreamHandle>,
     sink: Option<Arc<Sink>>,
     current_file: Option<String>,
     duration: Option<Duration>,
@@ -89,8 +153,12 @@ impl SortMode {
 
 impl AudioApp {
     fn new() -> Self {
+        let (stream, handle) =
+            rodio::OutputStream::try_default().expect("Failed to open default audio device");
+
         Self {
-            _stream: None,
+            _stream: Some(stream),
+            handle: Some(handle),
             sink: None,
             current_file: None,
             duration: None,
@@ -117,8 +185,10 @@ impl AudioApp {
             anyhow::bail!("Unsupported file type: {ext}");
         }
 
-        let (stream, handle) = rodio::OutputStream::try_default()?;
-        let sink = Sink::try_new(&handle)?;
+        //let (stream, handle) = rodio::OutputStream::try_default()?;
+        //let sink = Sink::try_new(&handle)?;
+        let handle = self.handle.as_ref().unwrap();
+        let sink = Sink::try_new(handle)?;
 
         // Load and decode the file
         let file = File::open(path)?;
@@ -138,7 +208,6 @@ impl AudioApp {
         sink.set_volume(self.volume);
         sink.play();
 
-        self._stream = Some(stream);
         self.sink = Some(Arc::new(sink));
         self.current_file = Some(path.to_string());
         self.duration = duration;
@@ -290,6 +359,184 @@ impl AudioApp {
 }
 
 impl eframe::App for AudioApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("🎶 Simple Rust Audio Player");
+            ui.separator();
+
+            ui.horizontal(|ui| {
+                if ui.button("⏮ Prev").clicked() {
+                    self.previous_track();
+                }
+                if ui.button("📂 Add File").clicked() {
+                    if let Some(path) = FileDialog::new()
+                        .add_filter("Audio", &["wav", "mp3", "flac", "ogg"])
+                        .pick_file()
+                    {
+                        let path_str = path.to_str().unwrap().to_string();
+                        self.add_to_playlist(&path_str);
+                    }
+                }
+                if ui.button("⏭ Next").clicked() {
+                    self.next_track();
+                }
+
+                let sort_label = self.sort_mode.label();
+                if ui.button(sort_label).clicked() {
+                    self.sort_mode = self.sort_mode.next();
+                    self.apply_sort();
+                }
+
+                let loop_label = self.loop_mode.label();
+                if ui.button(loop_label).clicked() {
+                    self.loop_mode = self.loop_mode.next();
+                }
+
+                if ui.button("⏹ Stop").clicked() {
+                    if let Some(sink) = &self.sink {
+                        sink.stop();
+                    }
+                    self.sink = None;
+                    self.start_time = None;
+                    self.is_paused = false;
+                }
+            });
+
+            ui.separator();
+
+            ui.horizontal(|ui| {
+                if ui.button("▶ Play").clicked() {
+                    let file_to_play = self.current_file.clone();
+
+                    if self.sink.is_none()
+                        || self.is_finished()
+                        || self.loop_mode_of_sink != self.loop_mode
+                    {
+                        if let Some(file) = file_to_play {
+                            if let Err(e) = self.load_and_play(&file) {
+                                self.last_error = Some(format!("{e:?}"));
+                                eprintln!("Error: {e:?}");
+                            }
+                        }
+                    } else if let Some(sink) = &self.sink {
+                        sink.play();
+                        self.is_paused = false;
+                    }
+                }
+
+                if ui.button("⏸ Pause").clicked() {
+                    if let Some(sink) = &self.sink {
+                        sink.pause();
+                        self.is_paused = true;
+                    }
+                }
+
+                ui.label("🔊 Volume:");
+                let mut new_volume = self.volume;
+                if ui
+                    .add(egui::Slider::new(&mut new_volume, 0.0..=1.0))
+                    .changed()
+                {
+                    self.volume = new_volume;
+                    if let Some(sink) = &self.sink {
+                        sink.set_volume(self.volume);
+                    }
+                }
+            });
+
+            let status = if self.sink.is_none() {
+                "Stopped"
+            } else if self.is_paused {
+                "Paused"
+            } else if self.is_finished() && matches!(self.loop_mode, LoopMode::None) {
+                "Finished"
+            } else {
+                "Playing"
+            };
+
+            if let Some(ref file) = self.current_file {
+                if let Some(duration) = self.duration {
+                    let dura = duration.as_secs_f32();
+                    let filename = std::path::Path::new(file)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(file);
+                    ui.label(format!("{status}: ({dura:.1} secs) {filename}"));
+                }
+            } else {
+                ui.label("No file loaded");
+            }
+
+            if let Some(ref err) = self.last_error {
+                ui.colored_label(egui::Color32::RED, format!("⚠️ {err}"));
+            }
+
+            ui.separator();
+            ui.heading("📜 Playlist");
+
+            if self.playlist.is_empty() {
+                ui.label("No tracks loaded.");
+            } else {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .max_height(ui.available_height() * 0.4)
+                    .show(ui, |ui| {
+                        ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                            for (i, file) in self.playlist.clone().iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    let filename = std::path::Path::new(file)
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or(file);
+                                    let is_current = self.current_index == Some(i);
+
+                                    if ui
+                                        .selectable_label(
+                                            is_current,
+                                            format!("{:02}. {}", i + 1, filename),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.play_at_index(i);
+                                    }
+
+                                    if ui.button("🗑").clicked() {
+                                        self.remove_from_playlist(i);
+                                    }
+                                });
+                            }
+                        });
+                    });
+            }
+
+            ui.separator();
+        });
+
+        if self.is_finished() && !self.is_paused {
+            match self.loop_mode {
+                LoopMode::One => {
+                    if let Some(ref file) = self.current_file.clone() {
+                        if let Err(e) = self.load_and_play(file) {
+                            self.last_error = Some(format!("{e:?}"));
+                            eprintln!("Error restarting track: {e:?}");
+                        }
+                    }
+                }
+                LoopMode::All => {
+                    if !self.playlist.is_empty() {
+                        self.next_track();
+                    }
+                }
+                LoopMode::None => {
+                    self.sink = None;
+                    self.start_time = None;
+                }
+            }
+        }
+
+        ctx.request_repaint_after(Duration::from_millis(200));
+    }
+    /*
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("🎶 Simple Rust Audio Player");
@@ -471,4 +718,5 @@ impl eframe::App for AudioApp {
 
         ctx.request_repaint_after(Duration::from_millis(200));
     }
+    */
 }
